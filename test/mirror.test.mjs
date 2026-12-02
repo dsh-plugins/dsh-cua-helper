@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { assetName, batch, checkedSource, checkedTag, completeRelease, provenance, releaseNotes } from '../scripts/mirror.mjs';
+import { assetName, batch, checkedSource, checkedTag, completeRelease, matchingReleaseAssets, optionalCheckedAsset, planTargets, provenance, reconcileReleaseAssets, releaseNotes, sha256 } from '../scripts/mirror.mjs';
 import { eligibleRelease } from '../scripts/source.mjs';
 import { applySwiftCompatibility, peMachine } from '../scripts/build.mjs';
 
@@ -112,4 +112,123 @@ test('Swift 兼容修复转换临时源码并拒绝重复标记', (context) => {
   writeOriginal();
   writeFileSync(access, `${marker}\n${marker}\n`);
   assert.throws(() => applySwiftCompatibility(root), /Swift 兼容修复与原始源码不匹配/);
+});
+
+test('matchingReleaseAssets 只匹配同提交且有效的已上传资产', () => {
+  const release = {
+    tag_name: source.tag,
+    body: provenance(source),
+    assets: [
+      file(assetName(source.tag, 'win-x64')),
+      { name: assetName(source.tag, 'darwin-arm64'), state: 'starter', size: 10, digest: `sha256:${'b'.repeat(64)}` },
+      file('SHA256SUMS'),
+    ],
+  };
+  const matched = matchingReleaseAssets(release, source);
+  assert.deepEqual([...matched.keys()], ['win-x64']);
+  assert.equal(matched.get('win-x64').sha256, 'b'.repeat(64));
+  assert.equal(matchingReleaseAssets({ ...release, body: provenance({ ...source, commit: 'c'.repeat(40) }) }, source).size, 0);
+  assert.equal(matchingReleaseAssets({ ...release, tag_name: 'dsh-v0.2.3' }, source).size, 0);
+});
+
+test('planTargets 支持手动全量重建与定时补齐缺失目标', () => {
+  const partialRelease = {
+    tag_name: source.tag,
+    draft: false,
+    prerelease: true,
+    body: provenance(source),
+    assets: [file(assetName(source.tag, 'win-x64')), file('SHA256SUMS')],
+  };
+  const fullRelease = {
+    ...partialRelease,
+    assets: [...source.targets.map((target) => file(assetName(source.tag, target))), file('SHA256SUMS')],
+  };
+  assert.deepEqual(planTargets(source, fullRelease, { manual: true }), source.targets);
+  assert.deepEqual(planTargets(source, partialRelease), ['darwin-arm64']);
+  assert.deepEqual(planTargets(source, { ...partialRelease, body: provenance({ ...source, commit: 'c'.repeat(40) }) }), source.targets);
+  assert.deepEqual(planTargets(source, undefined), source.targets);
+  assert.deepEqual(planTargets({ ...source, targets: [] }, undefined, { manual: true }), []);
+});
+
+test('optionalCheckedAsset 缺失产物时返回 undefined，损坏或不完整时抛错', async (context) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-cua-asset-test-'));
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(await optionalCheckedAsset(dir, source, 'win-x64'), undefined);
+
+  const filename = assetName(source.tag, 'win-x64');
+  const zipPath = join(dir, filename);
+  const jsonPath = join(dir, `${filename.slice(0, -4)}.json`);
+  writeFileSync(zipPath, 'zip-content');
+  const digest = await sha256(zipPath);
+  writeFileSync(jsonPath, JSON.stringify({
+    schemaVersion: 1,
+    file: filename,
+    tag: source.tag,
+    commit: source.commit,
+    target: 'win-x64',
+    sha256: digest,
+  }));
+  const checked = await optionalCheckedAsset(dir, source, 'win-x64');
+  assert.equal(checked.filename, filename);
+  assert.equal(checked.sha256, digest);
+
+  writeFileSync(jsonPath, JSON.stringify({
+    schemaVersion: 1,
+    file: filename,
+    tag: source.tag,
+    commit: source.commit,
+    target: 'win-x64',
+    sha256: '0'.repeat(64),
+  }));
+  await assert.rejects(() => optionalCheckedAsset(dir, source, 'win-x64'), /不匹配/);
+
+  rmSync(jsonPath);
+  await assert.rejects(() => optionalCheckedAsset(dir, source, 'win-x64'), /缺少 win-x64 的构建产物/);
+});
+
+test('reconcileReleaseAssets 协调新发布、同提交补齐、覆盖重建与跨提交清理', () => {
+  const fourTargetsSource = { ...source, targets: ['win-x64', 'win-arm64', 'darwin-arm64', 'darwin-x64'] };
+  const builtWinX64 = { path: '/tmp/win-x64.zip', filename: assetName(source.tag, 'win-x64'), sha256: '1'.repeat(64), size: 100, target: 'win-x64' };
+  const builtDarwinArm64 = { path: '/tmp/darwin-arm64.zip', filename: assetName(source.tag, 'darwin-arm64'), sha256: '2'.repeat(64), size: 200, target: 'darwin-arm64' };
+
+  const newReleasePlan = reconcileReleaseAssets(fourTargetsSource, [builtWinX64], undefined, []);
+  assert.deepEqual(newReleasePlan.finalTargets, ['win-x64']);
+  assert.deepEqual(newReleasePlan.uploadAssets.map((item) => item.target), ['win-x64']);
+  assert.deepEqual(newReleasePlan.retainedAssets, []);
+  assert.deepEqual(newReleasePlan.deleteAssetIds, []);
+
+  const sameCommitRelease = { tag_name: source.tag, body: provenance(fourTargetsSource) };
+  const previousSameCommitAssets = [
+    { id: 10, name: assetName(source.tag, 'win-x64'), state: 'uploaded', size: 90, digest: `sha256:${'a'.repeat(64)}` },
+    { id: 11, name: assetName(source.tag, 'win-arm64'), state: 'uploaded', size: 110, digest: `sha256:${'b'.repeat(64)}` },
+    { id: 12, name: 'obsolete.zip', state: 'uploaded', size: 50, digest: `sha256:${'c'.repeat(64)}` },
+    { id: 13, name: 'SHA256SUMS', state: 'uploaded', size: 50, digest: `sha256:${'d'.repeat(64)}` },
+  ];
+  const sameCommitPlan = reconcileReleaseAssets(fourTargetsSource, [builtWinX64, builtDarwinArm64], sameCommitRelease, previousSameCommitAssets);
+  assert.deepEqual(sameCommitPlan.finalTargets, ['win-x64', 'win-arm64', 'darwin-arm64']);
+  assert.deepEqual(sameCommitPlan.checksumEntries.map((item) => item.filename), [
+    assetName(source.tag, 'win-x64'),
+    assetName(source.tag, 'win-arm64'),
+    assetName(source.tag, 'darwin-arm64'),
+  ]);
+  assert.equal(sameCommitPlan.checksumEntries[0].sha256, '1'.repeat(64));
+  assert.deepEqual(sameCommitPlan.retainedAssets.map((item) => item.target), ['win-arm64']);
+  assert.deepEqual(sameCommitPlan.uploadAssets.map((item) => item.target), ['win-x64', 'darwin-arm64']);
+  assert.deepEqual(sameCommitPlan.deleteAssetIds, [12]);
+
+  const differentCommitRelease = { tag_name: source.tag, body: provenance({ ...fourTargetsSource, commit: 'f'.repeat(40) }) };
+  const differentCommitPlan = reconcileReleaseAssets(fourTargetsSource, [builtDarwinArm64], differentCommitRelease, previousSameCommitAssets);
+  assert.deepEqual(differentCommitPlan.finalTargets, ['darwin-arm64']);
+  assert.deepEqual(differentCommitPlan.retainedAssets, []);
+  assert.deepEqual(differentCommitPlan.deleteAssetIds, [10, 11, 12]);
+});
+
+test('releaseNotes 支持仅输出可用平台并标注暂不可用的目标', () => {
+  const fourTargetsSource = { ...source, targets: ['win-x64', 'win-arm64', 'darwin-arm64', 'darwin-x64'] };
+  const notes = releaseNotes('dsh-plugins/dsh-cua-helper', fourTargetsSource, ['win-x64']);
+  assert.ok(notes.includes(assetName(source.tag, 'win-x64')));
+  assert.ok(!notes.includes(assetName(source.tag, 'darwin-arm64')));
+  assert.ok(notes.includes('Unavailable targets in this release: `win-arm64`, `darwin-arm64`, `darwin-x64`.'));
+  assert.ok(notes.includes('本次发布暂不可用的目标：`win-arm64`、`darwin-arm64`、`darwin-x64`。'));
+  assert.ok(!notes.includes('Apple Silicon runs native protocol'));
 });

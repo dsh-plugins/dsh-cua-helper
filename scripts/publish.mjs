@@ -1,6 +1,6 @@
-import { cpSync, createReadStream, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, createReadStream, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { checkedAsset, checkedSource, checkedTag, checkedTree, command, completeRelease, git, provenance, readJson, releaseMap, releaseNotes, repository, sha256, sourceAt } from './mirror.mjs';
+import { checkedSource, checkedTag, checkedTree, command, completeRelease, git, optionalCheckedAsset, readJson, reconcileReleaseAssets, releaseMap, releaseNotes, repository, sha256, sourceAt } from './mirror.mjs';
 
 const repo = repository();
 const pending = resolve(process.argv[2] ?? 'pending');
@@ -24,41 +24,22 @@ function syncMain() {
   git(['reset', '--hard', main]);
 }
 
-function remoteRef(tag) {
-  return git(['ls-remote', 'origin', `refs/tags/${tag}`]);
-}
-
-function checkedTagTree(source) {
-  const ref = `refs/tags/${source.tag}`;
-  git(['fetch', '--no-tags', 'origin', ref]);
-  checkedSource(sourceAt('FETCH_HEAD', source.tag), source);
-  const paths = `versions/${source.tag}`;
-  const tagTree = git(['rev-parse', `FETCH_HEAD:${paths}`]);
-  if (tagTree !== git(['rev-parse', `HEAD:${paths}`])) {
-    throw new Error('同名镜像标签指向不同的源码目录。');
-  }
-}
-
 function syncSource(source, directory) {
   syncMain();
-  if (!sourceAt('HEAD', source.tag)) {
-    const destination = join('versions', source.tag);
-    mkdirSync('versions', { recursive: true });
-    cpSync(directory, destination, { recursive: true, errorOnExist: true, force: false });
-    git(['add', '-f', '--', destination]);
-    git(['commit', '-m', `chore(sync): 同步 ${source.tag} 的原生助手源码`]);
-  } else {
-    checkedSource(sourceAt('HEAD', source.tag), source);
+  const destination = join('versions', source.tag);
+  const existed = Boolean(sourceAt('HEAD', source.tag));
+  mkdirSync('versions', { recursive: true });
+  rmSync(destination, { recursive: true, force: true });
+  cpSync(directory, destination, { recursive: true });
+  git(['add', '-A', '-f', '--', destination]);
+  if (git(['diff', '--cached', '--name-only', '--', destination])) {
+    git(['commit', '-m', `chore(sync): ${existed ? '更新' : '同步'} ${source.tag} 的原生助手源码`]);
   }
   if (!source.targets.length) {
     git(['push', 'origin', 'HEAD:refs/heads/main']);
     return;
   }
-  if (remoteRef(source.tag)) {
-    checkedTagTree(source);
-    return;
-  }
-  git(['push', '--atomic', 'origin', 'HEAD:refs/heads/main', `HEAD:refs/tags/${source.tag}`]);
+  git(['push', '--atomic', 'origin', 'HEAD:refs/heads/main', `+HEAD:refs/tags/${source.tag}`]);
 }
 
 function api(method, path, fields = []) {
@@ -104,41 +85,52 @@ async function publish(plan) {
   checkedTree(directory);
   const source = checkedSource(readJson(join(directory, 'source.json')), plan);
   let release = releases.get(source.tag);
-  if (release && (!release.body?.includes(provenance(source)) || release.prerelease !== source.prerelease)) {
-    throw new Error('同名 Release 的来源或预发布状态与上游不一致。');
-  }
-  if (completeRelease(release, source)) {
-    return;
-  }
-  if (release && !release.draft) {
-    throw new Error('已公开 Release 不可改写。');
-  }
-  const assets = [];
-  for (const target of source.targets) {
-    assets.push(await checkedAsset(join(binaries, `binary-${source.tag}-${target}`), source, target));
-  }
-  syncSource(source, directory);
-  if (!assets.length) {
+  if (!source.targets.length) {
+    syncSource(source, directory);
     console.log(`${source.tag} 没有可构建的原生助手，已记录源码状态，不创建空 Release。`);
     return;
   }
+  const requestedTargets = Array.isArray(plan.buildTargets) && plan.buildTargets.length
+    ? plan.buildTargets.filter((target) => source.targets.includes(target))
+    : source.targets;
+  const builtAssets = [];
+  const failedTargets = [];
+  for (const target of requestedTargets) {
+    const asset = await optionalCheckedAsset(join(binaries, `binary-${source.tag}-${target}`), source, target);
+    if (asset) {
+      builtAssets.push(asset);
+    } else {
+      failedTargets.push(target);
+    }
+  }
+  if (!builtAssets.length) {
+    throw new Error(`所有待构建平台（${requestedTargets.join(', ')}）均构建失败，中止发布。`);
+  }
+  if (failedTargets.length) {
+    console.warn(`::warning title=${source.tag} 部分平台构建失败::以下平台构建失败，将继续发布其余成功平台：${failedTargets.join(', ')}`);
+  }
+  syncSource(source, directory);
+  const previousAssets = release ? api('GET', `releases/${release.id}/assets?per_page=100`) : [];
+  const { finalTargets, checksumEntries, retainedAssets, uploadAssets, deleteAssetIds } = reconcileReleaseAssets(source, builtAssets, release, previousAssets);
   const output = join(staging, source.tag);
   mkdirSync(output, { recursive: true });
   const sums = join(output, 'SHA256SUMS');
-  const contents = assets.map((asset) => `${asset.sha256}  ${asset.filename}`).join('\n') + '\n';
+  const contents = checksumEntries.map((entry) => `${entry.sha256}  ${entry.filename}`).join('\n') + '\n';
   writeFileSync(sums, contents);
-  assets.push({ path: sums, filename: 'SHA256SUMS', size: Buffer.byteLength(contents), sha256: await sha256(sums) });
+  uploadAssets.push({ path: sums, filename: 'SHA256SUMS', size: Buffer.byteLength(contents), sha256: await sha256(sums) });
   const notes = join(output, 'notes.md');
-  writeFileSync(notes, releaseNotes(repo, source));
+  writeFileSync(notes, releaseNotes(repo, source, finalTargets));
   if (!release) {
     release = api('POST', 'releases', ['-f', `tag_name=${source.tag}`, '-f', `name=${source.tag}`, '-F', `body=@${notes}`,
       '-F', 'draft=true', '-F', `prerelease=${source.prerelease}`]);
   }
-  if (!Number.isSafeInteger(release?.id) || !release.draft || release.tag_name !== source.tag || !release.body?.includes(provenance(source))) {
-    throw new Error('未找到本工作流创建的草稿 Release。');
+  if (!Number.isSafeInteger(release?.id) || release.tag_name !== source.tag) {
+    throw new Error('未找到或无法创建对应的 GitHub Release。');
   }
-  const previousAssets = api('GET', `releases/${release.id}/assets?per_page=100`);
-  for (const asset of assets) {
+  for (const assetId of deleteAssetIds) {
+    gh(['api', '--method', 'DELETE', `repos/${repo}/releases/assets/${assetId}`]);
+  }
+  for (const asset of uploadAssets) {
     const existing = previousAssets.find((item) => item.name === asset.filename);
     if (existing?.state === 'uploaded' && existing.digest === `sha256:${asset.sha256}` && existing.size === asset.size) {
       continue;
@@ -148,13 +140,15 @@ async function publish(plan) {
     }
     await upload(release.id, asset);
   }
-  verifyRemoteAssets(release.id, assets);
-  const published = api('PATCH', `releases/${release.id}`, ['-F', 'draft=false', '-F', `body=@${notes}`,
+  verifyRemoteAssets(release.id, [...retainedAssets, ...uploadAssets]);
+  const published = api('PATCH', `releases/${release.id}`, ['-f', `tag_name=${source.tag}`, '-f', `name=${source.tag}`,
+    '-F', 'draft=false', '-F', `prerelease=${source.prerelease}`, '-F', `body=@${notes}`,
     ...(source.prerelease ? ['-f', 'make_latest=false'] : [])]);
-  if (!completeRelease(published, source)) {
+  if (!completeRelease(published, { ...source, targets: finalTargets })) {
     throw new Error('Release 公开后未通过完整性检查。');
   }
-  console.log(`${source.tag}: ${published.html_url}`);
+  releases.set(source.tag, published);
+  console.log(`${source.tag} (${finalTargets.join(', ')}): ${published.html_url}`);
 }
 
 for (const plan of versions) {

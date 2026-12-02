@@ -53,7 +53,7 @@ Windows 可用 `Get-FileHash -Algorithm SHA256 -LiteralPath 'C:\Downloads\cua-he
 gh workflow run mirror.yml --repo dsh-plugins/dsh-cua-helper --ref main -f upstream_tag=dsh-v0.2.3-alpha.2
 ```
 
-工作流解析上游的精确提交，只把原生源码、构建输入和许可证写入 `versions/<tag>/`，并在 `source.json` 中记录上游提交和构建目标。同名 Git 标签指向镜像快照；所有预期资产和校验和通过检查后，对应 GitHub Release 才会公开。失败标签可以重试，不会替换已公开资产。只有隔离的发布任务拥有写权限，使用仓库自动提供的 `GITHUB_TOKEN`，不需要额外密钥。发布任务不会执行上游源码或构建出的可执行文件。
+工作流解析上游的精确提交，只把原生源码、构建输入和许可证写入 `versions/<tag>/`，并在 `source.json` 中记录上游提交和构建目标。同名 Git 标签指向镜像快照；只要至少有一个目标平台构建成功并验证通过，就会发布对应的 GitHub Release（仅当所有目标平台全部构建失败时才阻塞发布）。缺失的目标会在后续任务中继续补齐，重复发布或重试已有标签时会直接原地更新对应的 Git 标签和 Release。只有隔离的发布任务拥有写权限，使用仓库自动提供的 `GITHUB_TOKEN`，不需要额外密钥。发布任务不会执行上游源码或构建出的可执行文件。
 
 ## 本地验证
 

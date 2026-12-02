@@ -53,7 +53,7 @@ Adjust the path to the exact extracted executable, restart the DSH instance, and
 gh workflow run mirror.yml --repo dsh-plugins/dsh-cua-helper --ref main -f upstream_tag=dsh-v0.2.3-alpha.2
 ```
 
-The workflow resolves the exact upstream commit and stores only the native sources, build inputs, and license under `versions/<tag>/`. Its `source.json` records the upstream commit and build targets. A same-named Git tag points to the mirrored snapshot; the corresponding GitHub Release becomes public only after all its expected assets and checksums pass validation. Failed tags can be retried without replacing public assets. Only the isolated publishing job has write permission, using the repository's automatic `GITHUB_TOKEN`; no additional secrets are needed. Upstream sources and built executables do not run in that job.
+The workflow resolves the exact upstream commit and stores only the native sources, build inputs, and license under `versions/<tag>/`. Its `source.json` records the upstream commit and build targets. A same-named Git tag points to the mirrored snapshot; the corresponding GitHub Release is published as long as at least one target platform builds successfully (only failing when all target platforms fail). Missing targets are retried in later runs, and existing tags and Releases are updated in place when republished or retried. Only the isolated publishing job has write permission, using the repository's automatic `GITHUB_TOKEN`; no additional secrets are needed. Upstream sources and built executables do not run in that job.
 
 ## Local validation
 

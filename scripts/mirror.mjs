@@ -48,6 +48,34 @@ export function provenance(source) {
   return `<!-- dsh-cua-helper:${source.tag}:${source.commit} -->`;
 }
 
+export function matchingReleaseAssets(release, source) {
+  const matched = new Map();
+  if (!release || release.tag_name !== source.tag || !release.body?.includes(provenance(source))) {
+    return matched;
+  }
+  for (const target of source.targets) {
+    const filename = assetName(source.tag, target);
+    const item = (release.assets ?? []).find((asset) =>
+      asset.name === filename && asset.state === 'uploaded' && asset.size > 0 && /^sha256:[0-9a-f]{64}$/.test(asset.digest ?? ''));
+    if (item) {
+      matched.set(target, { id: item.id, filename, size: item.size, sha256: item.digest.slice('sha256:'.length), target });
+    }
+  }
+  return matched;
+}
+
+export function planTargets(source, release, { manual = false } = {}) {
+  if (!source.targets.length) {
+    return [];
+  }
+  if (manual || !release) {
+    return [...source.targets];
+  }
+  const uploaded = matchingReleaseAssets(release, source);
+  const missing = source.targets.filter((target) => !uploaded.has(target));
+  return missing.length ? missing : [...source.targets];
+}
+
 export function completeRelease(release, source) {
   if (!release || release.draft || release.prerelease !== source.prerelease || release.tag_name !== source.tag ||
     !release.body?.includes(provenance(source))) {
@@ -160,6 +188,48 @@ export async function checkedAsset(directory, source, target) {
   return { path: zip, filename, sha256: data.sha256, size: stat.size, target };
 }
 
+export async function optionalCheckedAsset(directory, source, target) {
+  const filename = assetName(source.tag, target);
+  const zip = join(directory, filename);
+  const file = join(directory, `${filename.slice(0, -4)}.json`);
+  if (!existsSync(zip) && !existsSync(file)) {
+    return undefined;
+  }
+  return checkedAsset(directory, source, target);
+}
+
+export function reconcileReleaseAssets(source, builtAssets, release, previousAssets = []) {
+  const sameCommit = Boolean(release && release.tag_name === source.tag && release.body?.includes(provenance(source)));
+  const builtByTarget = new Map(builtAssets.map((asset) => [asset.target, asset]));
+  const existingByName = new Map(previousAssets.map((item) => [item.name, item]));
+  const finalTargets = [];
+  const checksumEntries = [];
+  const retainedAssets = [];
+  const uploadAssets = [];
+  for (const target of source.targets) {
+    const built = builtByTarget.get(target);
+    if (built) {
+      finalTargets.push(target);
+      checksumEntries.push({ filename: built.filename, sha256: built.sha256 });
+      uploadAssets.push(built);
+      continue;
+    }
+    if (!sameCommit) {
+      continue;
+    }
+    const existing = existingByName.get(assetName(source.tag, target));
+    if (existing && existing.state === 'uploaded' && existing.size > 0 && /^sha256:[0-9a-f]{64}$/.test(existing.digest ?? '')) {
+      const digest = existing.digest.slice('sha256:'.length);
+      finalTargets.push(target);
+      checksumEntries.push({ filename: existing.name, sha256: digest });
+      retainedAssets.push({ filename: existing.name, size: existing.size, sha256: digest, target });
+    }
+  }
+  const keepNames = new Set([...finalTargets.map((target) => assetName(source.tag, target)), 'SHA256SUMS']);
+  const deleteAssetIds = previousAssets.filter((item) => !keepNames.has(item.name)).map((item) => item.id);
+  return { finalTargets, checksumEntries, retainedAssets, uploadAssets, deleteAssetIds };
+}
+
 export function checkedTree(root) {
   const paths = new Map();
   function walk(path, prefix = '') {
@@ -187,20 +257,25 @@ export function checkedTree(root) {
   walk(root);
 }
 
-export function releaseNotes(repo, source) {
-  const downloads = source.targets.map((target) => {
+export function releaseNotes(repo, source, availableTargets = source.targets) {
+  const downloads = availableTargets.map((target) => {
     const name = assetName(source.tag, target);
     return `| \`${target}\` | [${name}](https://github.com/${repo}/releases/download/${source.tag}/${name}) |`;
   });
+  const missing = source.targets.filter((target) => !availableTargets.includes(target));
   return [
     provenance(source),
     `Upstream / 上游：[${source.tag}](${upstream}/releases/tag/${source.tag}) · [\`${source.commit}\`](${upstream}/commit/${source.commit})`,
     '', '| Platform / 平台 | Download / 下载 |', '| --- | --- |', ...downloads,
     '', `[SHA-256 checksums / 校验和](https://github.com/${repo}/releases/download/${source.tag}/SHA256SUMS)`,
+    ...(missing.length ? [
+      '', `Unavailable targets in this release: ${missing.map((target) => `\`${target}\``).join(', ')}.`,
+      '', `本次发布暂不可用的目标：${missing.map((target) => `\`${target}\``).join('、')}。`,
+    ] : []),
     '', 'Community build. Windows ZIPs include unsigned helpers and their runtime files. Windows ARM64 is cross-built and architecture-checked, without an ARM64 runtime test. macOS ZIPs contain ad-hoc signed, non-notarized apps. No interactive desktop test was run.',
     '', '社区构建。Windows ZIP 含未签名助手及配套运行库；ARM64 交叉编译后校验二进制架构，未在 ARM64 上运行。macOS ZIP 内的应用采用临时签名，未经 Apple 公证。未执行交互式桌面测试。',
-    ...(source.targets.some((target) => target.startsWith('darwin-')) ? ['', 'The macOS build applies a Swift compiler compatibility fix to the temporary build copy. Intel runs the full Swift suite.', '', 'macOS 临时构建副本应用了 Swift 编译兼容修复。Intel 执行完整 Swift 套件。'] : []),
-    ...(source.tag === 'dsh-v0.2.3-alpha.2' ? ['', 'Apple Silicon runs native protocol and window geometry smoke tests.', '', 'Apple Silicon 执行原生协议和窗口几何冒烟测试。'] : []),
+    ...(availableTargets.some((target) => target.startsWith('darwin-')) ? ['', 'The macOS build applies a Swift compiler compatibility fix to the temporary build copy. Intel runs the full Swift suite.', '', 'macOS 临时构建副本应用了 Swift 编译兼容修复。Intel 执行完整 Swift 套件。'] : []),
+    ...(source.tag === 'dsh-v0.2.3-alpha.2' && availableTargets.includes('darwin-arm64') ? ['', 'Apple Silicon runs native protocol and window geometry smoke tests.', '', 'Apple Silicon 执行原生协议和窗口几何冒烟测试。'] : []),
     '', 'Extract the entire ZIP. See [setup / 配置](https://github.com/' + repo + '#setup).', '',
   ].join('\n');
 }
