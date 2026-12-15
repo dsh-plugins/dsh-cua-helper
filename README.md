@@ -16,10 +16,10 @@ English | [简体中文](README.zh_CN.md)
 
 | Target | Runner | Package and checks |
 | --- | --- | --- |
-| `win-x64` | `windows-2025` | Self-contained .NET ZIP; unsigned; x64 protocol test and PE architecture check |
-| `win-arm64` | `windows-2025` | Self-contained .NET ZIP; unsigned; cross-build and PE architecture check, without an ARM64 runtime test |
-| `darwin-arm64` | `macos-15` | Complete `.app` in a ZIP; ad-hoc signed, not notarized; native Swift tests, signature and Mach-O architecture checks |
-| `darwin-x64` | `macos-15-intel` | Complete `.app` in a ZIP; ad-hoc signed, not notarized; native Swift tests, signature and Mach-O architecture checks |
+| `win-x64` | `windows-2025` | Windows helper ZIP (.NET Framework 4.8 or self-contained .NET); unsigned; x64 protocol test and PE architecture check |
+| `win-arm64` | `windows-2025` | Windows helper ZIP (.NET Framework 4.8 or self-contained .NET); unsigned; cross-build and PE architecture check, without an ARM64 runtime test |
+| `darwin-arm64` | `macos-26` | Complete `.app` in a ZIP; ad-hoc signed, not notarized; native Swift smoke tests, signature and Mach-O architecture checks |
+| `darwin-x64` | `macos-26-intel` | Complete `.app` in a ZIP; ad-hoc signed, not notarized; native Swift tests, signature and Mach-O architecture checks |
 
 Linux has no upstream native helper. WSL is not a Linux build target and has separate upstream configuration and limitations. Historical tags only build the targets supported by their sources. GitHub-hosted builds do not test interactive desktop access or system permission prompts. macOS Gatekeeper may restrict the non-notarized community build; consult Apple and your administrator's security guidance. Use the upstream-signed macOS distribution if your policy requires it.
 
@@ -53,7 +53,7 @@ Adjust the path to the exact extracted executable, restart the DSH instance, and
 gh workflow run mirror.yml --repo dsh-plugins/dsh-cua-helper --ref main -f upstream_tag=dsh-v0.2.3-alpha.2
 ```
 
-The workflow resolves the exact upstream commit and stores only the native sources, build inputs, and license under `versions/<tag>/`. Its `source.json` records the upstream commit and build targets. A same-named Git tag points to the mirrored snapshot; the corresponding GitHub Release is published as long as at least one target platform builds successfully (only failing when all target platforms fail). Missing targets are retried in later runs, and existing tags and Releases are updated in place when republished or retried. Only the isolated publishing job has write permission, using the repository's automatic `GITHUB_TOKEN`; no additional secrets are needed. Upstream sources and built executables do not run in that job.
+The workflow resolves the exact upstream commit and stores only the native sources (under `packages/experimental/` or `packages/computer-use/`, including companion `app-cast` native sources when present), build inputs, and license under `versions/<tag>/`. Its `source.json` records the upstream commit and build targets. A same-named Git tag points to the mirrored snapshot; the corresponding GitHub Release is published as long as at least one target platform builds successfully (only failing when all target platforms fail). Missing targets are retried in later runs, and existing tags and Releases are updated in place when republished or retried. Only the isolated publishing job has write permission, using the repository's automatic `GITHUB_TOKEN`; no additional secrets are needed. Upstream sources and built executables do not run in that job.
 
 ## Local validation
 
@@ -63,7 +63,7 @@ Run `node --test` and `actionlint` in this repository. To build from a committed
 node scripts/build.mjs versions/dsh-v0.2.3-alpha.2 win-x64 out
 ```
 
-On a compatible macOS host with Xcode 26.3 and Python 3, use:
+On a compatible macOS host with Xcode 26.6 and Python 3, use:
 
 ```sh
 node scripts/build.mjs versions/dsh-v0.2.3-alpha.2 darwin-arm64 out
@@ -71,7 +71,7 @@ node scripts/build.mjs versions/dsh-v0.2.3-alpha.2 darwin-arm64 out
 
 Use an empty output directory. The script writes the ZIP and a JSON file with its digest and build identity. CI publishes the ZIPs and a consolidated `SHA256SUMS` file.
 
-The macOS build applies a Swift compiler compatibility fix to the temporary build copy. It keeps window geometry reads in the existing synchronous accessibility code and preserves the original check order. The snapshot retains the tagged upstream files, and the build fails when the expected source markers do not match. Intel runs the full Swift suite. For `dsh-v0.2.3-alpha.2`, Apple Silicon runs the native protocol and window geometry smoke tests because the full suite stalled on its hosted runner.
+The macOS build applies a Swift compiler compatibility fix to the temporary build copy when the legacy source markers are present, keeping window geometry reads in the existing synchronous accessibility code and preserving the original check order. The snapshot retains the tagged upstream files, and the build fails if partial compatibility markers mismatch. Intel runs the full Swift suite sequentially (`--no-parallel`), while Apple Silicon runs the native protocol and window geometry smoke tests because the full suite can stall on hosted ARM64 runners.
 
 ## License
 

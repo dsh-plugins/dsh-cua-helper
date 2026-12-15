@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 
 const SEMVER = /^dsh-v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 export const upstream = 'https://github.com/deepseek-ai/deepseek-harness';
-export const runners = Object.freeze({ 'win-x64': 'windows-2025', 'win-arm64': 'windows-2025', 'darwin-arm64': 'macos-15', 'darwin-x64': 'macos-15-intel' });
+export const runners = Object.freeze({ 'win-x64': 'windows-2025', 'win-arm64': 'windows-2025', 'darwin-arm64': 'macos-26', 'darwin-x64': 'macos-26-intel' });
 
 export function checkedTag(value) {
   const match = typeof value === 'string' && value.length <= 100 && SEMVER.exec(value);
@@ -275,7 +275,7 @@ export function releaseNotes(repo, source, availableTargets = source.targets) {
     '', 'Community build. Windows ZIPs include unsigned helpers and their runtime files. Windows ARM64 is cross-built and architecture-checked, without an ARM64 runtime test. macOS ZIPs contain ad-hoc signed, non-notarized apps. No interactive desktop test was run.',
     '', '社区构建。Windows ZIP 含未签名助手及配套运行库；ARM64 交叉编译后校验二进制架构，未在 ARM64 上运行。macOS ZIP 内的应用采用临时签名，未经 Apple 公证。未执行交互式桌面测试。',
     ...(availableTargets.some((target) => target.startsWith('darwin-')) ? ['', 'The macOS build applies a Swift compiler compatibility fix to the temporary build copy. Intel runs the full Swift suite.', '', 'macOS 临时构建副本应用了 Swift 编译兼容修复。Intel 执行完整 Swift 套件。'] : []),
-    ...(source.tag === 'dsh-v0.2.3-alpha.2' && availableTargets.includes('darwin-arm64') ? ['', 'Apple Silicon runs native protocol and window geometry smoke tests.', '', 'Apple Silicon 执行原生协议和窗口几何冒烟测试。'] : []),
+    ...(availableTargets.includes('darwin-arm64') ? ['', 'Apple Silicon runs native protocol and window geometry smoke tests.', '', 'Apple Silicon 执行原生协议和窗口几何冒烟测试。'] : []),
     '', 'Extract the entire ZIP. See [setup / 配置](https://github.com/' + repo + '#setup).', '',
   ].join('\n');
 }

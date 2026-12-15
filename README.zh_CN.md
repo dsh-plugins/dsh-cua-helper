@@ -16,10 +16,10 @@
 
 | 目标 | Runner | 压缩包与检查 |
 | --- | --- | --- |
-| `win-x64` | `windows-2025` | 自包含 .NET ZIP；未签名；执行 x64 协议测试和 PE 架构检查 |
-| `win-arm64` | `windows-2025` | 自包含 .NET ZIP；未签名；交叉构建并检查 PE 架构，未执行 ARM64 运行测试 |
-| `darwin-arm64` | `macos-15` | ZIP 内含完整 `.app`；临时签名，未经公证；执行 Swift 测试、签名和 Mach-O 架构检查 |
-| `darwin-x64` | `macos-15-intel` | ZIP 内含完整 `.app`；临时签名，未经公证；执行 Swift 测试、签名和 Mach-O 架构检查 |
+| `win-x64` | `windows-2025` | Windows 助手 ZIP（.NET Framework 4.8 或自包含 .NET）；未签名；执行 x64 协议测试和 PE 架构检查 |
+| `win-arm64` | `windows-2025` | Windows 助手 ZIP（.NET Framework 4.8 或自包含 .NET）；未签名；交叉构建并检查 PE 架构，未执行 ARM64 运行测试 |
+| `darwin-arm64` | `macos-26` | ZIP 内含完整 `.app`；临时签名，未经公证；执行 Swift 冒烟测试、签名和 Mach-O 架构检查 |
+| `darwin-x64` | `macos-26-intel` | ZIP 内含完整 `.app`；临时签名，未经公证；执行 Swift 完整测试、签名和 Mach-O 架构检查 |
 
 上游没有 Linux 原生助手。WSL 不是 Linux 构建目标，并且有独立的上游配置和限制。历史标签只构建其源码支持的目标。GitHub 托管构建不会测试交互式桌面访问或系统权限提示。macOS Gatekeeper 可能限制未经公证的社区版本；请遵循 Apple 和管理员的安全要求。需要官方签名的环境应使用上游签名版本。
 
@@ -53,7 +53,7 @@ Windows 可用 `Get-FileHash -Algorithm SHA256 -LiteralPath 'C:\Downloads\cua-he
 gh workflow run mirror.yml --repo dsh-plugins/dsh-cua-helper --ref main -f upstream_tag=dsh-v0.2.3-alpha.2
 ```
 
-工作流解析上游的精确提交，只把原生源码、构建输入和许可证写入 `versions/<tag>/`，并在 `source.json` 中记录上游提交和构建目标。同名 Git 标签指向镜像快照；只要至少有一个目标平台构建成功并验证通过，就会发布对应的 GitHub Release（仅当所有目标平台全部构建失败时才阻塞发布）。缺失的目标会在后续任务中继续补齐，重复发布或重试已有标签时会直接原地更新对应的 Git 标签和 Release。只有隔离的发布任务拥有写权限，使用仓库自动提供的 `GITHUB_TOKEN`，不需要额外密钥。发布任务不会执行上游源码或构建出的可执行文件。
+工作流解析上游的精确提交，只把原生源码（兼容 `packages/experimental/` 与 `packages/computer-use/` 路径，并在需要时一并保存伴生 `app-cast` 原生源码）、构建输入和许可证写入 `versions/<tag>/`，并在 `source.json` 中记录上游提交和构建目标。同名 Git 标签指向镜像快照；只要至少有一个目标平台构建成功并验证通过，就会发布对应的 GitHub Release（仅当所有目标平台全部构建失败时才阻塞发布）。缺失的目标会在后续任务中继续补齐，重复发布或重试已有标签时会直接原地更新对应的 Git 标签和 Release。只有隔离的发布任务拥有写权限，使用仓库自动提供的 `GITHUB_TOKEN`，不需要额外密钥。发布任务不会执行上游源码或构建出的可执行文件。
 
 ## 本地验证
 
@@ -63,7 +63,7 @@ gh workflow run mirror.yml --repo dsh-plugins/dsh-cua-helper --ref main -f upstr
 node scripts/build.mjs versions/dsh-v0.2.3-alpha.2 win-x64 out
 ```
 
-在安装 Xcode 26.3 和 Python 3 的兼容 macOS 主机上运行：
+在安装 Xcode 26.6 和 Python 3 的兼容 macOS 主机上运行：
 
 ```sh
 node scripts/build.mjs versions/dsh-v0.2.3-alpha.2 darwin-arm64 out
@@ -71,7 +71,7 @@ node scripts/build.mjs versions/dsh-v0.2.3-alpha.2 darwin-arm64 out
 
 输出目录必须为空。脚本会写入 ZIP 及包含摘要和构建身份的 JSON 文件。CI 会发布 ZIP 和汇总的 `SHA256SUMS` 文件。
 
-macOS 构建会在临时副本中应用 Swift 编译兼容修复，将窗口几何读取保留在既有同步辅助功能代码中，并维持原有检查顺序。源码快照保留上游标签的原始文件，预期源码标记不匹配时构建会失败。Intel 执行完整 Swift 测试套件。`dsh-v0.2.3-alpha.2` 的 Apple Silicon 托管 runner 执行完整套件时长时间未退出，因此执行原生协议和窗口几何冒烟测试。
+macOS 构建会在临时副本存在旧版源码标记时应用 Swift 编译兼容修复，将窗口几何读取保留在既有同步辅助功能代码中并维持原有检查顺序；源码快照保留上游标签的原始文件，预期源码标记异常时构建会失败。Intel 串行执行完整 Swift 测试套件（`--no-parallel`）；由于 Apple Silicon 托管 runner 执行完整套件可能长时间挂起，统一执行原生协议和窗口几何冒烟测试。
 
 ## 许可证
 

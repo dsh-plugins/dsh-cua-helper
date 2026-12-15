@@ -9,10 +9,11 @@ import { checkedCommit as validateCommit, checkedTag as validateTag, checkedTree
 export { validateTag, validateCommit };
 export const UPSTREAM_REPOSITORY = 'deepseek-ai/deepseek-harness';
 const BASELINE_TIME = '2026-11-22T11:00:39Z';
-const SOURCE_PATHS = Object.freeze({
-  windows: 'packages/experimental/cua-windows/native',
-  macos: 'packages/experimental/cua-macos/native',
+const SOURCE_CANDIDATES = Object.freeze({
+  windows: ['packages/computer-use/cua-windows/native', 'packages/experimental/cua-windows/native'],
+  macos: ['packages/computer-use/cua-macos/native', 'packages/experimental/cua-macos/native'],
 });
+const APP_CAST_PATHS = Object.freeze(['packages/computer-use/app-cast', 'packages/experimental/app-cast']);
 const TARGETS = Object.freeze({ windows: ['win-x64', 'win-arm64'], macos: ['darwin-arm64', 'darwin-x64'] });
 
 function apiHeaders(token) {
@@ -124,28 +125,57 @@ export async function snapshot(plan, outputDirectory) {
     if (actual !== plan.commit) {
       throw new Error(`标签 ${plan.tag} 当前解析为 ${actual}，预期 ${plan.commit}。`);
     }
-    for (const item of git(['ls-tree', '-rz', 'HEAD', '--', 'LICENSE', ...Object.values(SOURCE_PATHS)], checkout).split('\0').filter(Boolean)) {
+    const treePaths = [
+      'LICENSE',
+      ...Object.values(SOURCE_CANDIDATES).flat(),
+      ...APP_CAST_PATHS.flatMap((dir) => [`${dir}/native`, `${dir}/package.json`]),
+    ];
+    for (const item of git(['ls-tree', '-rz', 'HEAD', '--', ...treePaths], checkout).split('\0').filter(Boolean)) {
       if (!/^100(?:644|755) blob [a-f0-9]{40}\t/.test(item)) {
         throw new Error('上游快照包含符号链接或 Git 子模块。');
       }
     }
-    run('git', ['-c', 'core.autocrlf=false', 'sparse-checkout', 'set', '--no-cone', '/LICENSE', ...Object.values(SOURCE_PATHS).map((path) => `/${path}/`)], checkout);
+    const sparsePaths = [
+      '/LICENSE',
+      ...Object.values(SOURCE_CANDIDATES).flat().map((path) => `/${path}/`),
+      ...APP_CAST_PATHS.flatMap((dir) => [`/${dir}/native/`, `/${dir}/package.json`]),
+    ];
+    run('git', ['-c', 'core.autocrlf=false', 'sparse-checkout', 'set', '--no-cone', ...sparsePaths], checkout);
     run('git', ['-c', 'core.autocrlf=false', 'checkout', '--detach', plan.commit], checkout);
     mkdirSync(dirname(output), { recursive: true });
     mkdirSync(output);
     const sources = {};
     const targets = [];
-    for (const [platform, sourcePath] of Object.entries(SOURCE_PATHS)) {
-      const source = join(checkout, sourcePath);
-      try {
-        lstatSync(source);
-      } catch {
-        continue;
+    for (const [platform, candidates] of Object.entries(SOURCE_CANDIDATES)) {
+      for (const sourcePath of candidates) {
+        const source = join(checkout, sourcePath);
+        try {
+          lstatSync(source);
+        } catch {
+          continue;
+        }
+        const destination = join(output, sourcePath);
+        copySafe(source, destination);
+        sources[platform] = assertRelativePath(sourcePath);
+        targets.push(...TARGETS[platform]);
+        break;
       }
-      const destination = join(output, sourcePath);
-      copySafe(source, destination);
-      sources[platform] = assertRelativePath(sourcePath);
-      targets.push(...TARGETS[platform]);
+    }
+    if (sources.macos) {
+      const group = sources.macos.slice(0, -'/cua-macos/native'.length);
+      const appCastDir = `${group}/app-cast`;
+      const appCastEntry = join(checkout, appCastDir, 'native', 'build.mjs');
+      let hasAppCast = false;
+      try {
+        hasAppCast = lstatSync(appCastEntry).isFile();
+      } catch {
+        hasAppCast = false;
+      }
+      if (hasAppCast) {
+        copySafe(join(checkout, appCastDir, 'native'), join(output, appCastDir, 'native'));
+        copySafe(join(checkout, appCastDir, 'package.json'), join(output, appCastDir, 'package.json'));
+        sources.appCast = assertRelativePath(appCastDir);
+      }
     }
     if (!targets.length) {
       throw new Error(`标签 ${plan.tag} 没有可识别的 Computer Use 原生源码。`);

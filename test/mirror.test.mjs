@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { assetName, batch, checkedSource, checkedTag, completeRelease, matchingReleaseAssets, optionalCheckedAsset, planTargets, provenance, reconcileReleaseAssets, releaseNotes, sha256 } from '../scripts/mirror.mjs';
 import { eligibleRelease } from '../scripts/source.mjs';
-import { applySwiftCompatibility, peMachine } from '../scripts/build.mjs';
+import { applySwiftCompatibility, collectNetFrameworkPackages, isValidAppCastPath, isValidNativeSourcePath, peMachine, resolveWindowsFramework } from '../scripts/build.mjs';
 
 const source = {
   schemaVersion: 1,
@@ -112,6 +112,54 @@ test('Swift 兼容修复转换临时源码并拒绝重复标记', (context) => {
   writeOriginal();
   writeFileSync(access, `${marker}\n${marker}\n`);
   assert.throws(() => applySwiftCompatibility(root), /Swift 兼容修复与原始源码不匹配/);
+
+  writeFileSync(access, '// updated upstream without legacy marker\n');
+  writeFileSync(worker, '// updated upstream without legacy call\n');
+  writeFileSync(sharedTests, '// updated upstream without legacy assertion\n');
+  assert.doesNotThrow(() => applySwiftCompatibility(root));
+});
+
+test('校验原生与 app-cast 源码路径（兼容 experimental 与 computer-use）', () => {
+  assert.equal(isValidNativeSourcePath('packages/experimental/cua-windows/native'), true);
+  assert.equal(isValidNativeSourcePath('packages/computer-use/cua-macos/native'), true);
+  assert.equal(isValidNativeSourcePath('packages/other/cua-macos/native'), false);
+  assert.equal(isValidNativeSourcePath('../packages/computer-use/cua-macos/native'), false);
+  assert.equal(isValidAppCastPath('packages/experimental/app-cast'), true);
+  assert.equal(isValidAppCastPath('packages/computer-use/app-cast'), true);
+  assert.equal(isValidAppCastPath('packages/computer-use/app-cast/native'), false);
+});
+
+test('resolveWindowsFramework 与 collectNetFrameworkPackages 区分 net48 与 net10 依赖', () => {
+  const net48Assets = {
+    targets: {
+      '.NETFramework,Version=v4.8/win-x64': {
+        'Polyfill/12.0.0': { type: 'package', compile: { 'lib/net48/_._': {} } },
+        'Microsoft.NETFramework.ReferenceAssemblies/1.0.3': { type: 'package' },
+        'System.Text.Json/11.0.0': { type: 'package', runtime: { 'lib/net462/System.Text.Json.dll': {} } },
+        'CuaProtocol/1.0.0': { type: 'project' },
+      },
+    },
+    libraries: {
+      'System.Text.Json/11.0.0': { path: 'system.text.json/11.0.0' },
+      'Polyfill/12.0.0': { path: 'polyfill/12.0.0' },
+    },
+  };
+  const fw = resolveWindowsFramework(net48Assets, 'win-x64');
+  assert.deepEqual(fw, { key: '.NETFramework,Version=v4.8/win-x64', isNetFramework: true });
+  assert.deepEqual(collectNetFrameworkPackages(net48Assets, fw.key), [
+    { id: 'System.Text.Json/11.0.0', path: 'system.text.json/11.0.0' },
+  ]);
+
+  const net10Assets = {
+    targets: {
+      '.NETCoreApp,Version=v10.0/win-arm64': {},
+    },
+  };
+  assert.deepEqual(resolveWindowsFramework(net10Assets, 'win-arm64'), {
+    key: '.NETCoreApp,Version=v10.0/win-arm64',
+    isNetFramework: false,
+  });
+  assert.throws(() => resolveWindowsFramework({ targets: { '.NETStandard,Version=v2.0': {} } }, 'win-x64'), /无法识别目标框架/);
 });
 
 test('matchingReleaseAssets 只匹配同提交且有效的已上传资产', () => {
@@ -231,4 +279,7 @@ test('releaseNotes 支持仅输出可用平台并标注暂不可用的目标', (
   assert.ok(notes.includes('Unavailable targets in this release: `win-arm64`, `darwin-arm64`, `darwin-x64`.'));
   assert.ok(notes.includes('本次发布暂不可用的目标：`win-arm64`、`darwin-arm64`、`darwin-x64`。'));
   assert.ok(!notes.includes('Apple Silicon runs native protocol'));
+
+  const macosNotes = releaseNotes('dsh-plugins/dsh-cua-helper', { ...fourTargetsSource, tag: 'dsh-v0.3.0-rc.2' }, ['darwin-arm64']);
+  assert.ok(macosNotes.includes('Apple Silicon runs native protocol and window geometry smoke tests.'));
 });

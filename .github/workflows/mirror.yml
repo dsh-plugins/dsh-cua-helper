@@ -7,8 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       upstream_tag:
-        description: 'Exact upstream release tag (for example dsh-v0.2.3-alpha.2)'
-        required: true
+        description: 'Exact upstream release tag (leave empty to sync pending releases)'
+        required: false
+        default: ''
         type: string
 
 permissions:
@@ -81,6 +82,7 @@ jobs:
       max-parallel: 8
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -96,11 +98,11 @@ jobs:
         if: runner.os == 'Windows'
         with:
           dotnet-version: '10.0.x'
-      - name: Select Xcode 26.3 for the upstream Swift code
+      - name: Select Xcode 26.6 for the upstream Swift code
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+          export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
           test -d "$DEVELOPER_DIR"
           xcodebuild -version
           xcrun swift --version
