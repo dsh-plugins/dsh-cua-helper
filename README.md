@@ -19,7 +19,7 @@ English | [简体中文](README.zh_CN.md)
 | `win-x64` | `windows-2025` | Windows helper ZIP (.NET Framework 4.8 or self-contained .NET); unsigned; x64 protocol test and PE architecture check |
 | `win-arm64` | `windows-2025` | Windows helper ZIP (.NET Framework 4.8 or self-contained .NET); unsigned; cross-build and PE architecture check, without an ARM64 runtime test |
 | `darwin-arm64` | `macos-26` | Complete `.app` in a ZIP; ad-hoc signed, not notarized; native Swift smoke tests, signature and Mach-O architecture checks |
-| `darwin-x64` | `macos-26-intel` | Complete `.app` in a ZIP; ad-hoc signed, not notarized; native Swift tests, signature and Mach-O architecture checks |
+| `darwin-x64` | `macos-26-intel` | Complete `.app` in a ZIP; ad-hoc signed, not notarized; native Swift smoke tests, signature and Mach-O architecture checks |
 
 Linux has no upstream native helper. WSL is not a Linux build target and has separate upstream configuration and limitations. Historical tags only build the targets supported by their sources. GitHub-hosted builds do not test interactive desktop access or system permission prompts. macOS Gatekeeper may restrict the non-notarized community build; consult Apple and your administrator's security guidance. Use the upstream-signed macOS distribution if your policy requires it.
 
@@ -71,7 +71,7 @@ node scripts/build.mjs versions/dsh-v0.2.3-alpha.2 darwin-arm64 out
 
 Use an empty output directory. The script writes the ZIP and a JSON file with its digest and build identity. CI publishes the ZIPs and a consolidated `SHA256SUMS` file.
 
-The macOS build applies a Swift compiler compatibility fix to the temporary build copy when the legacy source markers are present, keeping window geometry reads in the existing synchronous accessibility code and preserving the original check order. The snapshot retains the tagged upstream files, and the build fails if partial compatibility markers mismatch. Intel runs the full Swift suite sequentially (`--no-parallel`), while Apple Silicon runs the native protocol and window geometry smoke tests because the full suite can stall on hosted ARM64 runners.
+The macOS build applies a Swift compiler compatibility fix to the temporary build copy when the legacy source markers are present, keeping window geometry reads in the existing synchronous accessibility code and preserving the original check order. The snapshot retains the tagged upstream files, and the build fails if partial compatibility markers mismatch. Hosted macOS builds run the native protocol and window geometry smoke tests because the full suite can stall or time out on hosted runners.
 
 ## License
 

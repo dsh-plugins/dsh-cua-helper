@@ -149,6 +149,14 @@ test('resolveWindowsFramework 与 collectNetFrameworkPackages 区分 net48 与 n
   assert.deepEqual(collectNetFrameworkPackages(net48Assets, fw.key), [
     { id: 'System.Text.Json/11.0.0', path: 'system.text.json/11.0.0' },
   ]);
+  assert.deepEqual(resolveWindowsFramework({ targets: { 'net48/win-x64': {}, 'net48/win-arm64': {} } }, 'win-x64'), {
+    key: 'net48/win-x64',
+    isNetFramework: true,
+  });
+  assert.deepEqual(resolveWindowsFramework({ targets: { 'net48/win-arm64': {} } }, 'win-arm64'), {
+    key: 'net48/win-arm64',
+    isNetFramework: true,
+  });
 
   const net10Assets = {
     targets: {
@@ -157,6 +165,10 @@ test('resolveWindowsFramework 与 collectNetFrameworkPackages 区分 net48 与 n
   };
   assert.deepEqual(resolveWindowsFramework(net10Assets, 'win-arm64'), {
     key: '.NETCoreApp,Version=v10.0/win-arm64',
+    isNetFramework: false,
+  });
+  assert.deepEqual(resolveWindowsFramework({ targets: { 'net10.0-windows10.0.19041/win-x64': {} } }, 'win-x64'), {
+    key: 'net10.0-windows10.0.19041/win-x64',
     isNetFramework: false,
   });
   assert.throws(() => resolveWindowsFramework({ targets: { '.NETStandard,Version=v2.0': {} } }, 'win-x64'), /无法识别目标框架/);
@@ -278,8 +290,12 @@ test('releaseNotes 支持仅输出可用平台并标注暂不可用的目标', (
   assert.ok(!notes.includes(assetName(source.tag, 'darwin-arm64')));
   assert.ok(notes.includes('Unavailable targets in this release: `win-arm64`, `darwin-arm64`, `darwin-x64`.'));
   assert.ok(notes.includes('本次发布暂不可用的目标：`win-arm64`、`darwin-arm64`、`darwin-x64`。'));
-  assert.ok(!notes.includes('Apple Silicon runs native protocol'));
+  assert.ok(!notes.includes('runs native protocol and window geometry smoke tests'));
 
-  const macosNotes = releaseNotes('dsh-plugins/dsh-cua-helper', { ...fourTargetsSource, tag: 'dsh-v0.3.0-rc.2' }, ['darwin-arm64']);
-  assert.ok(macosNotes.includes('Apple Silicon runs native protocol and window geometry smoke tests.'));
+  const macosArmNotes = releaseNotes('dsh-plugins/dsh-cua-helper', { ...fourTargetsSource, tag: 'dsh-v0.3.0-rc.2' }, ['darwin-arm64']);
+  assert.ok(macosArmNotes.includes('runs native protocol and window geometry smoke tests.'));
+  assert.ok(macosArmNotes.includes('并执行原生协议和窗口几何冒烟测试。'));
+
+  const macosX64Notes = releaseNotes('dsh-plugins/dsh-cua-helper', { ...fourTargetsSource, tag: 'dsh-v0.3.0-rc.2' }, ['darwin-x64']);
+  assert.ok(macosX64Notes.includes('runs native protocol and window geometry smoke tests.'));
 });

@@ -19,7 +19,7 @@
 | `win-x64` | `windows-2025` | Windows 助手 ZIP（.NET Framework 4.8 或自包含 .NET）；未签名；执行 x64 协议测试和 PE 架构检查 |
 | `win-arm64` | `windows-2025` | Windows 助手 ZIP（.NET Framework 4.8 或自包含 .NET）；未签名；交叉构建并检查 PE 架构，未执行 ARM64 运行测试 |
 | `darwin-arm64` | `macos-26` | ZIP 内含完整 `.app`；临时签名，未经公证；执行 Swift 冒烟测试、签名和 Mach-O 架构检查 |
-| `darwin-x64` | `macos-26-intel` | ZIP 内含完整 `.app`；临时签名，未经公证；执行 Swift 完整测试、签名和 Mach-O 架构检查 |
+| `darwin-x64` | `macos-26-intel` | ZIP 内含完整 `.app`；临时签名，未经公证；执行 Swift 冒烟测试、签名和 Mach-O 架构检查 |
 
 上游没有 Linux 原生助手。WSL 不是 Linux 构建目标，并且有独立的上游配置和限制。历史标签只构建其源码支持的目标。GitHub 托管构建不会测试交互式桌面访问或系统权限提示。macOS Gatekeeper 可能限制未经公证的社区版本；请遵循 Apple 和管理员的安全要求。需要官方签名的环境应使用上游签名版本。
 
@@ -71,7 +71,7 @@ node scripts/build.mjs versions/dsh-v0.2.3-alpha.2 darwin-arm64 out
 
 输出目录必须为空。脚本会写入 ZIP 及包含摘要和构建身份的 JSON 文件。CI 会发布 ZIP 和汇总的 `SHA256SUMS` 文件。
 
-macOS 构建会在临时副本存在旧版源码标记时应用 Swift 编译兼容修复，将窗口几何读取保留在既有同步辅助功能代码中并维持原有检查顺序；源码快照保留上游标签的原始文件，预期源码标记异常时构建会失败。Intel 串行执行完整 Swift 测试套件（`--no-parallel`）；由于 Apple Silicon 托管 runner 执行完整套件可能长时间挂起，统一执行原生协议和窗口几何冒烟测试。
+macOS 构建会在临时副本存在旧版源码标记时应用 Swift 编译兼容修复，将窗口几何读取保留在既有同步辅助功能代码中并维持原有检查顺序；源码快照保留上游标签的原始文件，预期源码标记异常时构建会失败。由于完整测试套件在托管 macOS runner 上可能长时间挂起或超时，Apple Silicon 与 Intel 托管构建统一执行原生协议和窗口几何冒烟测试。
 
 ## 许可证
 

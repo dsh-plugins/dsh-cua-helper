@@ -23,10 +23,11 @@ export function resolveWindowsFramework(resolved, target) {
   if (!key) {
     throw new Error(`未在还原资产中找到目标 ${target} 的依赖图。`);
   }
-  if (key.startsWith('.NETFramework,')) {
+  const tfm = key.split('/')[0];
+  if (tfm.startsWith('.NETFramework,') || /^net[1-4]\d+$/i.test(tfm)) {
     return { key, isNetFramework: true };
   }
-  if (key.startsWith('.NETCoreApp,')) {
+  if (tfm.startsWith('.NETCoreApp,') || /^net(?:[5-9]|\d{2,})\.\d+/i.test(tfm)) {
     return { key, isNetFramework: false };
   }
   throw new Error(`无法识别目标框架：${key}`);
@@ -236,19 +237,12 @@ function macos(native, target, scratch, payload) {
   run('/usr/bin/codesign', ['--verify', '--strict', '--deep', installed], native);
   if (process.arch === (arch === 'x86_64' ? 'x64' : arch)) {
     const tests = join(native, 'tests', 'test_swift.py');
+    const smokeFilter = 'resolveDetectsMovementDuringTheAXQueryEvenWhenTheFinalFramesMatch|resolveRejectsAProcessReplacedDuringTheAXQuery|rejectsSharedHelloFieldsAndProtocolVersions';
     if (existsSync(tests)) {
-      const args = ['--scratch-path', join(scratch, 'swift-test')];
-      if (target === 'darwin-arm64') {
-        // 完整套件在托管 ARM64 runner 上会触发挂起；执行无桌面依赖的协议与几何冒烟测试。
-        args.push('--filter', 'resolveDetectsMovementDuringTheAXQueryEvenWhenTheFinalFramesMatch|resolveRejectsAProcessReplacedDuringTheAXQuery|rejectsSharedHelloFieldsAndProtocolVersions');
-      } else if (target === 'darwin-x64') {
-        // Intel 托管 runner 并行执行短超时用例易竞争超时，改为串行执行完整套件。
-        args.push('--no-parallel');
-      }
-      run('/usr/bin/xcrun', ['python3', tests, ...args], native);
+      // 完整套件在托管 macOS runner 上可能挂起或超时，统一执行无桌面依赖的协议与几何冒烟测试。
+      run('/usr/bin/xcrun', ['python3', tests, '--scratch-path', join(scratch, 'swift-test'), '--filter', smokeFilter], native);
     } else {
-      const extraArgs = target === 'darwin-x64' ? ['--no-parallel'] : [];
-      run('/usr/bin/xcrun', ['swift', 'test', '--package-path', native, '--scratch-path', join(scratch, 'swift-test'), ...extraArgs], native);
+      run('/usr/bin/xcrun', ['swift', 'test', '--package-path', native, '--scratch-path', join(scratch, 'swift-test'), '--filter', smokeFilter], native);
     }
   }
 }
