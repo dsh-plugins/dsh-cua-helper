@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "tag": "dsh-v0.3.0-rc.4",
+  "commit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+  "prerelease": true,
+  "publishedAt": "2026-12-17T11:51:53Z",
+  "targets": [
+    "win-x64",
+    "win-arm64",
+    "darwin-arm64",
+    "darwin-x64"
+  ],
+  "sources": {
+    "windows": "packages/computer-use/cua-windows/native",
+    "macos": "packages/computer-use/cua-macos/native",
+    "appCast": "packages/computer-use/app-cast"
+  }
+}
