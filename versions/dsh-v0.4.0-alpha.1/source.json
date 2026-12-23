@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "tag": "dsh-v0.4.0-alpha.1",
+  "commit": "e018ed8b99eca2bef24dcd5299146e4e9ab002c4",
+  "prerelease": true,
+  "publishedAt": "2026-12-23T13:50:08Z",
+  "targets": [
+    "win-x64",
+    "win-arm64",
+    "darwin-arm64",
+    "darwin-x64"
+  ],
+  "sources": {
+    "windows": "packages/computer-use/cua-windows/native",
+    "macos": "packages/computer-use/cua-macos/native",
+    "appCast": "packages/computer-use/app-cast"
+  }
+}
